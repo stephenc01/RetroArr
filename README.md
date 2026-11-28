@@ -169,6 +169,8 @@ Proxy your HTTPS domain to `http://retroarr:2727`. The container doesn't need it
 
 Make sure the proxy forwards WebSocket upgrades (`/hubs/progress`), SignalR needs them. `Upgrade` and `Connection` headers must pass through.
 
+To skip the first-use API key prompt in this fork, configure your authenticated reverse proxy to overwrite `X-Api-Key` on requests to RetroArr with the key from `/app/config/apikey.json`. Inject it on the upstream request for all API routes, including `/api/v3/system/apikey/bootstrap`. The browser receives an authentication confirmation and does not store the injected key. Since the proxy grants API access to everyone it admits, protect the route with your proxy's access control and keep the key in its secret configuration. Update the proxy secret after rotating the RetroArr key.
+
 A ready-made SWAG subdomain config ships in [`_swag/retroarr.subdomain.conf`](_swag/retroarr.subdomain.conf). Drop it into `/config/nginx/proxy-confs/` in your SWAG container, point a CNAME at your domain, and restart SWAG.
 
 </details>

@@ -21,8 +21,13 @@ namespace RetroArr.Api.V3.SystemInfo
         }
 
         [HttpGet("apikey/bootstrap")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public ActionResult BootstrapApiKey()
         {
+            if (HttpContext.Items.ContainsKey(ApiKeyAuthMiddleware.HeaderAuthenticatedItem))
+            {
+                return Ok(new { headerAuthenticated = true });
+            }
             if (!LocalRequest.IsLocal(HttpContext))
             {
                 return NotFound();

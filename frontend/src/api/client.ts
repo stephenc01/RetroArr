@@ -2,6 +2,7 @@ import axios from 'axios';
 
 const API_KEY_STORAGE = 'RetroArr_api_key';
 let _apiKey: string | null = typeof localStorage !== 'undefined' ? localStorage.getItem(API_KEY_STORAGE) : null;
+let _headerAuthenticated = false;
 let _bootstrapPromise: Promise<string | null> | null = null;
 
 const apiClient = axios.create({
@@ -36,17 +37,24 @@ export function setApiKey(key: string | null) {
 }
 
 async function bootstrapApiKey(): Promise<string | null> {
+  if (_headerAuthenticated) return null;
   if (_apiKey) return _apiKey;
   if (_bootstrapPromise) return _bootstrapPromise;
   _bootstrapPromise = (async () => {
     try {
-      const resp = await axios.get<{ apiKey: string }>('/api/v3/system/apikey/bootstrap');
+      const resp = await axios.get<{ apiKey?: string; headerAuthenticated?: boolean }>(
+        '/api/v3/system/apikey/bootstrap', { timeout: 8000 }
+      );
+      if (resp.data?.headerAuthenticated === true) {
+        _headerAuthenticated = true;
+        return null;
+      }
       if (resp.data?.apiKey) {
         setApiKey(resp.data.apiKey);
         return resp.data.apiKey;
       }
     } catch {
-      // Non-loopback - user must paste the key manually in settings.
+      // A remote browser without an injected key must use the manual prompt.
     } finally {
       _bootstrapPromise = null;
     }
@@ -55,18 +63,22 @@ async function bootstrapApiKey(): Promise<string | null> {
   return _bootstrapPromise;
 }
 
+export async function hasApiAccess(): Promise<boolean> {
+  await bootstrapApiKey();
+  return _headerAuthenticated || !!_apiKey;
+}
+
 // Eagerly try to bootstrap so the first real request has the header ready.
 bootstrapApiKey();
 
 // Attach a unique X-Request-Id header + API key to every request.
 apiClient.interceptors.request.use(async (config) => {
   const id = Math.random().toString(36).substring(2, 14);
-  config.headers = config.headers || {};
   config.headers['X-Request-Id'] = id;
 
   let key = _apiKey;
   if (!key) key = await bootstrapApiKey();
-  if (key) config.headers['X-Api-Key'] = key;
+  if (key && !config.headers.has('X-Api-Key')) config.headers['X-Api-Key'] = key;
 
   return config;
 });
