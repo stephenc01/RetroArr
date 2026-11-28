@@ -289,9 +289,10 @@ namespace RetroArr.Core.Download
             {
                 var metadataService = _metadataFactory.CreateService();
                 var searchResults = await metadataService.SearchGamesAsync(cleanName);
-                if (searchResults.Any())
+                var match = FindBestTitleMatch(searchResults, cleanName);
+                if (match != null)
                 {
-                    containerName = SanitizeFileName(searchResults.First().Title);
+                    containerName = SanitizeFileName(match.Title);
                     shouldNest = true;
                     _logger.Info($"[PostDownload] Resolved game name: '{download.Name}' -> '{containerName}'");
                 }
@@ -826,9 +827,10 @@ namespace RetroArr.Core.Download
                 var searchResults = await metadataService.SearchGamesAsync(cleanTitle);
                 Game? game = null;
 
-                if (searchResults.Any())
+                var match = FindBestTitleMatch(searchResults, cleanTitle);
+                if (match?.IgdbId is int igdbId)
                 {
-                    game = await metadataService.GetGameMetadataAsync(searchResults.First().IgdbId!.Value);
+                    game = await metadataService.GetGameMetadataAsync(igdbId);
                 }
 
                 bool unresolvedPlatform = platformId == Games.PlatformDefinitions.UnknownPlatformId;
@@ -892,6 +894,16 @@ namespace RetroArr.Core.Download
             var match = Games.PlatformDefinitions.AllPlatforms
                 .FirstOrDefault(p => p.MatchesFolderName(platformFolder));
             return match?.Id ?? Games.PlatformDefinitions.UnknownPlatformId;
+        }
+
+        internal static Game? FindBestTitleMatch(IReadOnlyList<Game> results, string query)
+        {
+            static string TitleKey(string title) =>
+                new string(title.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+
+            var key = TitleKey(query);
+            var exactMatch = key.Length == 0 ? null : results.FirstOrDefault(game => TitleKey(game.Title) == key);
+            return exactMatch ?? results.FirstOrDefault();
         }
 
         internal string CleanReleaseName(string input)
