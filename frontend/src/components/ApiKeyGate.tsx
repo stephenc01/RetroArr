@@ -1,17 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { getApiKey, setApiKey, getErrorMessage } from '../api/client';
-import apiClient from '../api/client';
+import apiClient, { getApiKey, setApiKey, getErrorMessage, hasApiAccess } from '../api/client';
 import { useTranslation } from '../i18n/translations';
 import Modal from './ui/Modal';
-
-// Shown automatically on first launch when bootstrap couldn't reach the
-// server over loopback (e.g. user opens the LAN URL in a browser). Lets
-// the user paste the key without hunting through Settings -> API Access.
-//
-// The bootstrap call at module-load time in api/client.ts may still be in
-// flight on mount, so we wait a short grace period before deciding the
-// user really has no key.
-const BOOTSTRAP_GRACE_MS = 1500;
 
 const ApiKeyGate: React.FC = () => {
   const { t } = useTranslation();
@@ -21,25 +11,18 @@ const ApiKeyGate: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Already have a key on mount? Nothing to do.
-    if (getApiKey()) return;
-
-    const decideTimer = window.setTimeout(() => {
-      if (!getApiKey()) setShow(true);
-    }, BOOTSTRAP_GRACE_MS);
-
-    // Hide the modal if a key arrives via bootstrap, manual paste in
-    // settings, or anywhere else.
+    let active = true;
     const onKeyChange = () => {
-      if (getApiKey()) {
-        setShow(false);
-        window.clearTimeout(decideTimer);
-      }
+      if (getApiKey()) setShow(false);
     };
     window.addEventListener('RetroArr_apiKey_changed', onKeyChange);
 
+    hasApiAccess().then(allowed => {
+      if (active) setShow(!allowed);
+    });
+
     return () => {
-      window.clearTimeout(decideTimer);
+      active = false;
       window.removeEventListener('RetroArr_apiKey_changed', onKeyChange);
     };
   }, []);

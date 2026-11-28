@@ -15,6 +15,7 @@ namespace RetroArr.Api.V3.Auth
         // Set for requests that passed the key check (or came from this machine), also on the
         // anonymous routes, so those can decide how much to show.
         public const string AuthenticatedItem = "RetroArr.Authenticated";
+        public const string HeaderAuthenticatedItem = "RetroArr.HeaderAuthenticated";
         public const string StatusPath = "/api/v3/system/status";
         public static readonly TimeSpan HubTicketLifetime = TimeSpan.FromMinutes(5);
 
@@ -46,6 +47,10 @@ namespace RetroArr.Api.V3.Auth
                 || (isHub && HasValidHubTicket(context, presented, configured)))
             {
                 context.Items[AuthenticatedItem] = true;
+                if (keyValid && context.Request.Headers.TryGetValue(HeaderName, out var header) && !string.IsNullOrEmpty(header))
+                {
+                    context.Items[HeaderAuthenticatedItem] = true;
+                }
                 await _next(context);
                 return;
             }

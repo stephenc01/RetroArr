@@ -316,6 +316,28 @@ namespace RetroArr.Core.Test.Security
             Assert.That(System.Text.Json.JsonSerializer.Serialize(ok.Value), Does.Contain(Key));
         }
 
+        [Test]
+        public async Task Bootstrap_ConfirmsAValidHeaderWithoutReturningTheKey()
+        {
+            var context = Request("/api/v3/system/apikey/bootstrap", "172.17.0.1", headers: ("X-Api-Key", Key));
+
+            Assert.That(await Send(context), Is.EqualTo((200, true)));
+            var result = (OkObjectResult)Controller(context).BootstrapApiKey();
+            var json = System.Text.Json.JsonSerializer.Serialize(result.Value);
+            Assert.That(json, Is.EqualTo("{\"headerAuthenticated\":true}"));
+        }
+
+        [Test]
+        public async Task Bootstrap_WrongHeaderIsRejectedAndQueryKeyDoesNotEnableHeaderMode()
+        {
+            var wrong = Request("/api/v3/system/apikey/bootstrap", "172.17.0.1", headers: ("X-Api-Key", "wrong"));
+            Assert.That(await Send(wrong), Is.EqualTo((401, false)));
+
+            var query = Request("/api/v3/system/apikey/bootstrap", "172.17.0.1", "?apiKey=" + Key);
+            Assert.That(await Send(query), Is.EqualTo((200, true)));
+            Assert.That(Controller(query).BootstrapApiKey(), Is.InstanceOf<NotFoundResult>());
+        }
+
         // ---- hub tickets ----
 
         private Task<(int Status, bool Reached)> Hub(string query = "", params (string, string)[] headers) =>

@@ -4,9 +4,11 @@ import axios, { AxiosError, AxiosHeaders, type AxiosAdapter, type InternalAxiosR
 const KEY = 'RetroArr_api_key';
 
 // client.ts keeps the key and the bootstrap promise in module state, so each test loads a fresh copy
-async function load(bootstrapKey: string | null) {
+async function load(bootstrapKey: string | null, headerAuthenticated = false) {
+  vi.restoreAllMocks();
   vi.resetModules();
   const get = vi.spyOn(axios, 'get').mockImplementation(async () => {
+    if (headerAuthenticated) return { data: { headerAuthenticated: true } };
     if (!bootstrapKey) throw new Error('not loopback');
     return { data: { apiKey: bootstrapKey } };
   });
@@ -32,6 +34,20 @@ describe('api key storage', () => {
     setApiKey(null);
     expect(getApiKey()).toBeNull();
     expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('allows proxy-authenticated requests without saving or sending the key', async () => {
+    const { default: apiClient, getApiKey, hasApiAccess, get } = await load(null, true);
+    apiClient.defaults.adapter = async config => {
+      expect(config.headers.has('X-Api-Key')).toBe(false);
+      return { data: 'ok', status: 200, statusText: 'OK', headers: {}, config };
+    };
+
+    expect(await hasApiAccess()).toBe(true);
+    expect((await apiClient.get('/x')).data).toBe('ok');
+    expect(getApiKey()).toBeNull();
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it('starts from a stored key', async () => {
