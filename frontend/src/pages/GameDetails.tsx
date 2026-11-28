@@ -148,6 +148,7 @@ const GameDetails: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  const [romsGamesUrl, setRomsGamesUrl] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [monitorBusy, setMonitorBusy] = useState(false);
   const [results, setResults] = useState<TorrentResult[]>([]);
@@ -670,15 +671,33 @@ const GameDetails: React.FC = () => {
     return { tags };
   };
 
-  const handleSearchTorrents = async (overrideQuery?: string) => {
+  const handleSearchTorrents = async (overrideQuery?: string, skipRomsGames = false) => {
     if (!game) return;
     setSearching(true);
     setHasSearched(true);
     setResults([]);
+    setRomsGamesUrl(null);
+    setSearchDiagnostics(null);
     setError(null);
 
     const searchQuery = overrideQuery || customSearchQuery || game.title;
     if (!customSearchQuery) setCustomSearchQuery(game.title);
+
+    if (!skipRomsGames && game.platform?.slug) {
+      try {
+        const { data } = await apiClient.get<{ url: string | null }>('/search/romsgames', {
+          params: { query: searchQuery, platform: game.platform.slug },
+          timeout: 5000
+        });
+        if (data.url) {
+          setRomsGamesUrl(data.url);
+          setSearching(false);
+          return;
+        }
+      } catch (err: unknown) {
+        console.debug('ROMsGames search unavailable', getErrorMessage(err));
+      }
+    }
 
     console.log('[Release Search] Game IDs - Steam:', game.steamId || 'none', 'GOG:', game.gogId || 'none');
 
@@ -987,9 +1006,6 @@ const GameDetails: React.FC = () => {
     return isSwitchFile || isSwitchPlatform;
   })();
 
-  const isSuperMarioWorldSnes = game.title.trim().toLowerCase() === 'super mario world' &&
-    (game.platform?.slug === 'snes' || game.platformId === 41);
-
   const platformClass = (() => {
     const raw = (game.platform?.slug || game.platform?.name || '').toLowerCase();
     return raw ? 'plat-' + raw.replace(/[^a-z0-9]+/g, '') : 'plat-default';
@@ -1034,17 +1050,6 @@ const GameDetails: React.FC = () => {
               <FontAwesomeIcon icon={faSearch} />
               <span>{t('search')}</span>
             </button>
-            {isSuperMarioWorldSnes && (
-              <a
-                className="action-btn"
-                href="https://www.romsgames.net/super-nintendo-rom-super-mario-world/"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <FontAwesomeIcon icon={faDownload} />
-                <span>ROMsGames download page</span>
-              </a>
-            )}
             <button
               className={`action-btn ${activeTab === 'files' ? 'active' : ''}`}
               onClick={() => setActiveTab(activeTab === 'files' ? 'none' : 'files')}
@@ -1595,8 +1600,20 @@ const GameDetails: React.FC = () => {
               </div>
             )}
 
+            {!searching && romsGamesUrl && (
+              <div className="search-query-bar">
+                <a className="action-btn" href={romsGamesUrl} target="_blank" rel="noopener noreferrer">
+                  <FontAwesomeIcon icon={faDownload} />
+                  <span>ROMsGames download page</span>
+                </a>
+                <button className="action-btn" onClick={() => handleSearchTorrents(undefined, true)}>
+                  Search other indexers
+                </button>
+              </div>
+            )}
+
             {/* Show "no results" message with diagnostics when search completed but found nothing */}
-            {!searching && !error && results.length === 0 && hasSearched && (
+            {!searching && !error && !romsGamesUrl && results.length === 0 && hasSearched && (
               <div className="no-results-message" style={{
                 padding: '20px',
                 textAlign: 'center',
