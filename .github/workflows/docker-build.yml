@@ -20,6 +20,7 @@ env:
 
 jobs:
   quality-gate:
+    if: github.repository == 'RiDDiX/RetroArr'
     runs-on: ubuntu-latest
     # Real servers for ProviderIntegrationTest; SQLite alone let issue #10 through
     services:
