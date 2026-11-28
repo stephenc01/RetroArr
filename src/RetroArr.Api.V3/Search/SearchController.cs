@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using RetroArr.Core.Prowlarr;
@@ -30,6 +31,29 @@ namespace RetroArr.Api.V3.Search
         {
             _configurationService = configurationService;
             _httpClientFactory = httpClientFactory;
+        }
+
+        [HttpGet("romsgames")]
+        public async Task<IActionResult> SearchRomsGames([FromQuery] string query, [FromQuery] string? platform, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(query) || query.Length > 200)
+            {
+                return BadRequest("Query must contain between 1 and 200 characters");
+            }
+
+            using var client = _httpClientFactory.CreateClient("");
+            client.Timeout = TimeSpan.FromSeconds(4);
+            try
+            {
+                var page = await RomsGamesSearch.FindPageAsync(client, query.Trim(), platform, cancellationToken);
+                return Ok(new { url = page?.AbsoluteUri });
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or NotSupportedException ||
+                ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                _logger.Debug(ex, "ROMsGames search unavailable");
+                return Ok(new { url = (string?)null });
+            }
         }
 
         [HttpGet]
