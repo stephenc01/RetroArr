@@ -987,6 +987,9 @@ const GameDetails: React.FC = () => {
     return isSwitchFile || isSwitchPlatform;
   })();
 
+  const isSuperMarioWorldSnes = game.title.trim().toLowerCase() === 'super mario world' &&
+    (game.platform?.slug === 'snes' || game.platformId === 41);
+
   const platformClass = (() => {
     const raw = (game.platform?.slug || game.platform?.name || '').toLowerCase();
     return raw ? 'plat-' + raw.replace(/[^a-z0-9]+/g, '') : 'plat-default';
@@ -1031,6 +1034,17 @@ const GameDetails: React.FC = () => {
               <FontAwesomeIcon icon={faSearch} />
               <span>{t('search')}</span>
             </button>
+            {isSuperMarioWorldSnes && (
+              <a
+                className="action-btn"
+                href="https://www.romsgames.net/super-nintendo-rom-super-mario-world/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <FontAwesomeIcon icon={faDownload} />
+                <span>ROMsGames download page</span>
+              </a>
+            )}
             <button
               className={`action-btn ${activeTab === 'files' ? 'active' : ''}`}
               onClick={() => setActiveTab(activeTab === 'files' ? 'none' : 'files')}
