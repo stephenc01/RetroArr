@@ -192,6 +192,10 @@ const GameDetails: React.FC = () => {
   const [resolvedPath, setResolvedPath] = useState<string | null>(null);
   const [folderExists, setFolderExists] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [romUploadOptions, setRomUploadOptions] = useState<{ id: string; extensions: string[] } | null>(null);
+  const [romUploadBusy, setRomUploadBusy] = useState(false);
+  const [romUploadMessage, setRomUploadMessage] = useState<{ id: string; message: string; error?: boolean } | null>(null);
+  const [gameFilesRevision, setGameFilesRevision] = useState(0);
   const [gameFilesLoading, setGameFilesLoading] = useState(false);
   const [gameFilesTotalSize, setGameFilesTotalSize] = useState<string>('');
   const [gogGameDownloads, setGogGameDownloads] = useState<Array<{ platform: string; name: string; size?: string; manualUrl?: string }>>([]);
@@ -319,6 +323,7 @@ const GameDetails: React.FC = () => {
       setGameFilesLoading(true);
       try {
         const res = await apiClient.get(`/game/${id}/files`);
+        setRomUploadOptions({ id, extensions: res.data.uploadExtensions || [] });
         setGameFiles(res.data.files || []);
         setSupplementaryFiles(res.data.supplementaryFiles || []);
         setFileCounts(res.data.counts || { main: 0, patches: 0, dlc: 0 });
@@ -327,6 +332,7 @@ const GameDetails: React.FC = () => {
         setGameFilesTotalSize(res.data.totalSize || '');
       } catch (err) {
         console.error('Error loading game files:', err);
+        setRomUploadOptions(null);
         setGameFiles([]);
         setSupplementaryFiles([]);
       } finally {
@@ -334,7 +340,39 @@ const GameDetails: React.FC = () => {
       }
     };
     loadGameFiles();
-  }, [id, activeTab]);
+  }, [id, activeTab, gameFilesRevision]);
+
+  const uploadRom = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!id || romUploadBusy) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const file = data.get('file');
+    if (!(file instanceof File) || file.size === 0 || file.size > 64 * 1024 * 1024) {
+      setRomUploadMessage({ id, message: 'Choose a non-empty ROM file up to 64 MiB.', error: true });
+      return;
+    }
+
+    setRomUploadMessage(null);
+    setRomUploadBusy(true);
+    try {
+      await apiClient.post(`/game/${id}/files/upload`, data, {
+        headers: { 'Content-Type': 'multipart/form-data', 'X-RetroArr-Upload': '1' },
+        timeout: 120000,
+      });
+      form.reset();
+      setRomUploadMessage({ id, message: 'ROM imported.' });
+      setGameFilesRevision(revision => revision + 1);
+    } catch (err: unknown) {
+      const fallback = 'The server could not import this ROM.';
+      const message = isAxiosError(err) && err.response?.status === 413
+        ? 'The upload exceeded the server size limit.'
+        : getErrorMessage(err, fallback);
+      setRomUploadMessage({ id, message, error: true });
+    } finally {
+      setRomUploadBusy(false);
+    }
+  };
 
   // Load GOG downloads when files tab is activated and game has gogId
   useEffect(() => {
@@ -2018,6 +2056,23 @@ const GameDetails: React.FC = () => {
                   </span>
                 )}
               </h4>
+
+              {romUploadOptions && romUploadOptions.id === id && romUploadOptions.extensions.length > 0 && (
+                <form key={id} onSubmit={uploadRom} style={{ display: 'grid', gap: '8px', marginBottom: '16px' }}>
+                  <label htmlFor="rom-upload">Game ROM (up to 64 MiB)</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <input id="rom-upload" type="file" name="file" accept={romUploadOptions.extensions.join(',')} required disabled={romUploadBusy} />
+                    <button type="submit" className="action-btn" disabled={romUploadBusy}>
+                      {romUploadBusy ? 'Importing ROM…' : 'Upload game file'}
+                    </button>
+                  </div>
+                  {romUploadMessage?.id === id && (
+                    <div className={romUploadMessage.error ? 'alert alert-error' : ''} role={romUploadMessage.error ? 'alert' : 'status'}>
+                      {romUploadMessage.message}
+                    </div>
+                  )}
+                </form>
+              )}
 
               {gameFilesLoading && (
                 <div style={{ textAlign: 'center', padding: '30px 0', color: 'var(--ctp-overlay0)' }}>

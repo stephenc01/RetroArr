@@ -8,6 +8,9 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using RetroArr.Api.V3.Games;
 using Microsoft.EntityFrameworkCore;
 using NUnit.Framework;
 using RetroArr.Core.Configuration;
@@ -64,6 +67,53 @@ namespace RetroArr.Core.Test.Download
             finally
             {
                 Directory.Delete(root, true);
+            }
+        }
+
+        [TestCase("Advance Wars.gba", true)]
+        [TestCase("Advance Wars.sfc", false)]
+        [TestCase("Advance Wars.zip", false)]
+        [TestCase("../Advance Wars.gba", false)]
+        public async Task BrowserUploadOnlyImportsSupportedRomFiles(string fileName, bool accepted)
+        {
+            var root = Directory.CreateTempSubdirectory("retroarr-rom-test-");
+            try
+            {
+                var (processor, options, library) = await SetUpGameAsync(root.FullName, "Advance Wars", 52);
+                var config = new ConfigurationService(root.FullName);
+                config.SavePostDownloadSettings(new PostDownloadSettings { EnableAutoMove = false });
+                var repository = new SqliteGameRepository(new DbFactory(options));
+                var controller = new GameController(repository, null!, null!, null!, config, null!, null!, null!, null!, null!, processor, null!)
+                {
+                    ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+                };
+
+                using var data = new MemoryStream(Encoding.UTF8.GetBytes("uploaded ROM"));
+                var file = new FormFile(data, 0, data.Length, "file", fileName);
+                controller.Request.Headers["X-RetroArr-Upload"] = "1";
+                controller.Request.ContentType = "multipart/form-data";
+                controller.Request.Form = new FormCollection(
+                    new System.Collections.Generic.Dictionary<string, Microsoft.Extensions.Primitives.StringValues>(),
+                    new FormFileCollection { file });
+
+                var result = await controller.UploadGameFile(1, file, CancellationToken.None);
+
+                if (accepted)
+                {
+                    Assert.That(result, Is.InstanceOf<OkObjectResult>());
+                    var uploaded = Path.Combine(library, fileName);
+                    Assert.That(File.ReadAllText(uploaded), Is.EqualTo("uploaded ROM"));
+                    Assert.That((await repository.GetByIdAsync(1))?.ExecutablePath, Is.EqualTo(uploaded));
+                }
+                else
+                {
+                    Assert.That(result, Is.InstanceOf<BadRequestObjectResult>());
+                    Assert.That(Directory.GetFiles(library), Is.Empty);
+                }
+            }
+            finally
+            {
+                root.Delete(recursive: true);
             }
         }
 

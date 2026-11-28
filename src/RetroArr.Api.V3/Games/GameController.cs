@@ -1,5 +1,7 @@
 using System;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
+using System.Threading;
 using RetroArr.Core.Games;
 using RetroArr.Core.MetadataSource;
 using RetroArr.Core.Launcher;
@@ -1477,6 +1479,7 @@ namespace RetroArr.Api.V3.Games
 
                 _logger.Info($"[GetGameFiles] id={id}, title='{game.Title}', platformId={game.PlatformId}, path='{game.Path ?? "null"}'");
 
+                var uploadExtensions = RetroArr.Core.Download.PostDownloadProcessor.BrowserRomExtensions(game);
                 var gamePath = ResolveGameFolder(game);
                 var resolvedFromSettings = string.IsNullOrEmpty(game.Path) || !Directory.Exists(game.Path);
                 bool folderExists = !string.IsNullOrEmpty(gamePath) && Directory.Exists(gamePath);
@@ -1487,7 +1490,7 @@ namespace RetroArr.Api.V3.Games
 
                 // A folder computed from the settings only serves the listing. The scanner links a game to its files.
                 if (string.IsNullOrEmpty(gamePath) && !isSingleFile)
-                    return Ok(new { files = Array.Empty<object>(), gamePath = (string?)null, resolvedPath = (string?)null, folderExists = false });
+                    return Ok(new { files = Array.Empty<object>(), gamePath = (string?)null, resolvedPath = (string?)null, folderExists = false, uploadExtensions });
 
                 var files = new List<object>();
                 long totalSizeBytes = 0;
@@ -1591,6 +1594,7 @@ namespace RetroArr.Api.V3.Games
                 {
                     files,
                     supplementaryFiles = dbFiles,
+                    uploadExtensions,
                     gamePath = game.Path,
                     resolvedPath = gamePath,
                     folderExists,
@@ -1604,6 +1608,67 @@ namespace RetroArr.Api.V3.Games
             {
                 _logger.Info($"[GetGameFiles] UNHANDLED ERROR for game {id}: {ex}");
                 return StatusCode(500, new { error = ex.Message, detail = ex.StackTrace });
+            }
+        }
+
+        private const long MaxRomUploadBytes = 64L * 1024 * 1024;
+
+        [HttpPost("{id}/files/upload")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(MaxRomUploadBytes + 64 * 1024)]
+        [RequestFormLimits(MultipartBodyLengthLimit = MaxRomUploadBytes)]
+        public async Task<ActionResult> UploadGameFile(int id, [FromForm] IFormFile? file, CancellationToken cancellationToken)
+        {
+            // A plain cross-site form can post multipart data, even when a proxy injects the API key.
+            if (Request.Headers["X-RetroArr-Upload"] != "1")
+                return BadRequest(new { error = "The ROM upload request header is missing." });
+
+            var game = await _repository.GetByIdAsync(id);
+            if (game == null) return NotFound();
+
+            if (file == null || file.Length == 0 || Request.Form.Files.Count != 1)
+                return BadRequest(new { error = "Choose one non-empty ROM file." });
+
+            if (file.Length > MaxRomUploadBytes)
+                return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "ROM uploads are limited to 64 MiB." });
+
+            var name = file.FileName;
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 240 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                name.Contains('/') || name.Contains('\\') || name.Contains(':') || name.Any(char.IsControl))
+            {
+                return BadRequest(new { error = "The ROM filename is invalid." });
+            }
+
+            var extensions = RetroArr.Core.Download.PostDownloadProcessor.BrowserRomExtensions(game);
+            if (!extensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase))
+                return BadRequest(new { error = "Choose an uncompressed ROM file supported by this game's platform." });
+
+            DirectoryInfo? staging = null;
+            try
+            {
+                staging = Directory.CreateTempSubdirectory("retroarr-rom-");
+                var path = Path.Combine(staging.FullName, name);
+                await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                {
+                    await file.CopyToAsync(stream, cancellationToken);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await _postDownloadProcessor.ImportBrowserRomAsync(id, path);
+                return result.Success ? Ok(new { success = true }) : Conflict(new { error = result.Reason });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.Warn(ex, "Could not stage the ROM upload for game {Id}", id);
+                return StatusCode(StatusCodes.Status500InternalServerError, new { error = "Could not store the uploaded ROM." });
+            }
+            finally
+            {
+                try { staging?.Delete(recursive: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _logger.Warn(ex, "Could not remove ROM upload staging directory");
+                }
             }
         }
 
