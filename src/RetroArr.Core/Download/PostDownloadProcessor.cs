@@ -47,6 +47,36 @@ namespace RetroArr.Core.Download
             _fileRenamer = fileRenamer;
         }
 
+        public static string[] BrowserRomExtensions(Game game)
+        {
+            if (game.IsExternal) return Array.Empty<string>();
+
+            return PlatformDefinitions.AllPlatforms.FirstOrDefault(platform => platform.Id == game.PlatformId)?.Slug switch
+            {
+                "nes" => new[] { ".nes" },
+                "snes" => new[] { ".sfc", ".smc" },
+                "n64" => new[] { ".z64", ".n64", ".v64" },
+                "gb" => new[] { ".gb" },
+                "gbc" => new[] { ".gbc" },
+                "gba" => new[] { ".gba" },
+                "nds" => new[] { ".nds" },
+                "megadrive" => new[] { ".md", ".gen", ".smd" },
+                "mastersystem" => new[] { ".sms" },
+                "gamegear" => new[] { ".gg" },
+                "pcengine" => new[] { ".pce" },
+                _ => Array.Empty<string>()
+            };
+        }
+
+        public System.Threading.Tasks.Task<PostDownloadResult> ImportBrowserRomAsync(int gameId, string stagedPath) =>
+            AutoMoveToLibrary(new DownloadStatus
+            {
+                GameId = gameId,
+                DownloadPath = stagedPath,
+                Name = Path.GetFileNameWithoutExtension(stagedPath),
+                ImportSubfolder = "Main"
+            }, keep: null, browserUpload: true);
+
         public async System.Threading.Tasks.Task<PostDownloadResult> ProcessCompletedDownloadAsync(DownloadStatus download)
         {
             if (string.IsNullOrEmpty(download.DownloadPath) || !Directory.Exists(download.DownloadPath))
@@ -249,7 +279,7 @@ namespace RetroArr.Core.Download
         private static bool IsGameFile(string path) => !FileRenamer.IsExtra(path) && Path.HasExtension(path);
 
         // extracted: what extraction added to the download. A file imported where it lies is the library's now and is taken out.
-        private async System.Threading.Tasks.Task<PostDownloadResult> AutoMoveToLibrary(DownloadStatus download, HashSet<string>? keep, HashSet<string>? extracted = null)
+        private async System.Threading.Tasks.Task<PostDownloadResult> AutoMoveToLibrary(DownloadStatus download, HashSet<string>? keep, HashSet<string>? extracted = null, bool browserUpload = false)
         {
             var mediaSettings = _configService.LoadMediaSettings();
             // Match ResolveGameFolder: any rooted path is good enough, mkdir does the rest.
@@ -270,7 +300,7 @@ namespace RetroArr.Core.Download
             // Game-targeted import: if download is linked to a specific game, import directly to its folder
             if (download.GameId.HasValue)
             {
-                return await ImportToGameFolder(download, mediaSettings, libraryRoot, keep, extracted);
+                return await ImportToGameFolder(download, mediaSettings, libraryRoot, keep, extracted, browserUpload);
             }
 
             var platformFolder = ResolvePlatformFolderName(download.PlatformFolder, mediaSettings.FolderNamingMode);
@@ -431,11 +461,12 @@ namespace RetroArr.Core.Download
         /// Resolves the game's canonical folder from its Path or MediaSettings pattern.
         /// </summary>
         private async System.Threading.Tasks.Task<PostDownloadResult> ImportToGameFolder(DownloadStatus download, MediaSettings mediaSettings, string libraryRoot, HashSet<string>? keep,
-            HashSet<string>? extracted)
+            HashSet<string>? extracted, bool browserUpload)
         {
             var game = download.GameId.HasValue ? await _gameRepository.GetByIdAsync(download.GameId.Value) : null;
             if (game == null)
             {
+                if (browserUpload) return PostDownloadResult.Fail("The selected game is no longer in the library.");
                 _logger.Info($"[PostDownload] GameId {download.GameId} not found in DB. Falling back to generic import.");
                 download.GameId = null;
                 return await AutoMoveToLibrary(download, keep, extracted);
@@ -507,8 +538,15 @@ namespace RetroArr.Core.Download
             {
                 // An import of the same game may have finished while this one waited. Its writes drop the
                 // game's cached detail.
-                game = await _gameRepository.GetByIdAsync(game.Id) ?? game;
-                return await ImportIntoGameFolderAsync(download, mediaSettings, libraryRoot, keep, extracted, game, gamePlatform, downloadPlatformDef?.GetEffectiveFolderName(folderMode) ?? downloadPlatformFolder ?? gamePlatformFolder ?? "windows");
+                var currentGame = await _gameRepository.GetByIdAsync(game.Id);
+                if (browserUpload && (currentGame == null || currentGame.PlatformId != game.PlatformId ||
+                    !BrowserRomExtensions(currentGame).Contains(Path.GetExtension(download.DownloadPath), StringComparer.OrdinalIgnoreCase)))
+                {
+                    return PostDownloadResult.Fail("The uploaded ROM does not match the selected game's platform.");
+                }
+
+                game = currentGame ?? game;
+                return await ImportIntoGameFolderAsync(download, mediaSettings, libraryRoot, keep, extracted, game, gamePlatform, downloadPlatformDef?.GetEffectiveFolderName(folderMode) ?? downloadPlatformFolder ?? gamePlatformFolder ?? "windows", browserUpload);
             }
             finally
             {
@@ -517,7 +555,7 @@ namespace RetroArr.Core.Download
         }
 
         private async System.Threading.Tasks.Task<PostDownloadResult> ImportIntoGameFolderAsync(DownloadStatus download, MediaSettings mediaSettings, string libraryRoot, HashSet<string>? keep,
-            HashSet<string>? extracted, Game game, Platform? gamePlatform, string effectivePlatformFolder)
+            HashSet<string>? extracted, Game game, Platform? gamePlatform, string effectivePlatformFolder, bool browserUpload)
         {
             // Resolve target folder: prefer download platform, fall back to game platform. A folder other games are in
             // as well (a library root, a platform folder, what a pattern without {Title} gives every game, another entry's
@@ -541,6 +579,11 @@ namespace RetroArr.Core.Download
                     targetFolder = mediaSettings.ResolveDestinationPath(libraryRoot, effectivePlatformFolder, $"{game.Title} ({game.Region})", year);
                 }
                 shared = !TitledPattern(mediaSettings) || Owned(targetFolder);
+            }
+
+            if (browserUpload && !IsBrowserUploadFolder(targetFolder, roots))
+            {
+                return PostDownloadResult.Fail("The selected game's folder must be inside the configured library.");
             }
 
             // Auto-detect content type from download name for routing and rename
@@ -1392,6 +1435,21 @@ namespace RetroArr.Core.Download
                 if (string.Equals(r, dl, StringComparison.OrdinalIgnoreCase) || IsUnder(r, dl)) return true;
             }
             return false;
+        }
+
+        private static bool IsBrowserUploadFolder(string folder, IReadOnlyList<string> roots)
+        {
+            var target = FullDir(folder);
+            var root = roots.Where(path => IsUnder(target, path)).MaxBy(path => path.Length);
+            if (root == null) return false;
+
+            // Accept a configured library root, but do not follow links below it for browser uploads.
+            for (var directory = new DirectoryInfo(target); !SamePath(directory.FullName, root); directory = directory.Parent!)
+            {
+                if (directory.LinkTarget != null) return false;
+            }
+
+            return true;
         }
 
         private static string FullDir(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
