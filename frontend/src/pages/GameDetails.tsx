@@ -146,6 +146,7 @@ const GameDetails: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
+  const [romsGamesUrl, setRomsGamesUrl] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [monitorBusy, setMonitorBusy] = useState(false);
   const [results, setResults] = useState<TorrentResult[]>([]);
@@ -686,11 +687,13 @@ const GameDetails: React.FC = () => {
     return { tags };
   };
 
-  const handleSearchTorrents = async (overrideQuery?: string) => {
+  const handleSearchTorrents = async (overrideQuery?: string, skipRomsGames = false) => {
     if (!game) return;
     setSearching(true);
     setHasSearched(true);
     setResults([]);
+    setRomsGamesUrl(null);
+    setSearchDiagnostics(null);
     setError(null);
 
     const searchQuery = overrideQuery || customSearchQuery || game.title;
@@ -707,6 +710,23 @@ const GameDetails: React.FC = () => {
                          game.platform?.name?.toLowerCase().includes('windows');
 
     console.log('[Release Search] Platform:', game.platform?.name, 'Slug:', platformSlug, 'Is PC:', isPCPlatform);
+
+    if (!skipRomsGames && game.platform?.slug) {
+      try {
+        const { data } = await apiClient.get<{ url: string | null }>('/search/romsgames', {
+          params: { query: searchQuery, platform: game.platform.slug },
+          timeout: 5000
+        });
+        if (data.url) {
+          setRomsGamesUrl(data.url);
+          setSearching(false);
+          return;
+        }
+      } catch (err: unknown) {
+        console.debug('ROMsGames search unavailable', getErrorMessage(err));
+      }
+    }
+
     console.log('[Release Search] Game IDs - Steam:', game.steamId || 'none', 'GOG:', game.gogId || 'none');
 
     // For GOG games with a GOG ID, fetch GOG downloads AND search for releases
@@ -1639,8 +1659,20 @@ const GameDetails: React.FC = () => {
               </div>
             )}
 
+            {!searching && romsGamesUrl && (
+              <div className="search-query-bar">
+                <a className="action-btn" href={romsGamesUrl} target="_blank" rel="noopener noreferrer">
+                  <FontAwesomeIcon icon={faDownload} />
+                  <span>ROMsGames download page</span>
+                </a>
+                <button className="action-btn" onClick={() => handleSearchTorrents(undefined, true)}>
+                  Search other indexers
+                </button>
+              </div>
+            )}
+
             {/* Show "no results" message with diagnostics when search completed but found nothing */}
-            {!searching && !error && results.length === 0 && hasSearched && (
+            {!searching && !error && !romsGamesUrl && results.length === 0 && hasSearched && (
               <div className="no-results-message" style={{
                 padding: '20px',
                 textAlign: 'center',
